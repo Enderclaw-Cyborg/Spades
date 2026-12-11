@@ -28,53 +28,121 @@ commented unless you use them. Episode state belongs in ``reset``; the construct
 arguments.
 """
 
-from sandbox.cards import SpadesObservation, bid, is_bidding, legal_cards, play, rank_of
+from sandbox.cards import (
+    SPADES,
+    SpadesObservation,
+    beats_current_winner,
+    bid,
+    bids,
+    hand_cards,
+    is_bidding,
+    legal_cards,
+    led_suit,
+    my_player,
+    partner_player,
+    play,
+    rank_of,
+    suit_of,
+    trick_winner_so_far,
+    tricks_won,
+)
+
+
+def estimate_bid(hand: list[dict[str, int]]) -> int:
+    """Use the engine's robust high-card-and-length estimate."""
+    spades = [card for card in hand if suit_of(card) == SPADES]
+    if (
+        not any(rank_of(card) >= 12 for card in hand)
+        and len(spades) <= 1
+        and not any(rank_of(card) >= 11 for card in spades)
+    ):
+        return 0
+
+    estimate = 0
+    estimate += sum(1 for card in spades if rank_of(card) >= 12)
+    estimate += max(0, len(spades) - 3)
+    for suit in (0, 1, 3):
+        suited = [card for card in hand if suit_of(card) == suit]
+        estimate += sum(1 for card in suited if rank_of(card) == 14)
+        estimate += sum(
+            1 for card in suited if rank_of(card) == 13 and len(suited) >= 2
+        )
+    return max(1, min(13, estimate))
+
+
+def cards_that_win(observation: SpadesObservation, legal: list[dict[str, int]]) -> list[dict[str, int]]:
+    return [card for card in legal if beats_current_winner(observation, card)]
+
+
+def card_sort_key(card: dict[str, int]) -> tuple[int, int]:
+    return (rank_of(card), suit_of(card))
 
 
 class Agent:
-    """Bids one trick, then always plays its lowest-ranked legal card."""
+    """A cautious high-card bidder with contract-aware trick play."""
 
     def reset(self, seed, observation) -> None:
-        # Called once before each hand. The opening observation is available here for
-        # precomputation outside the decision clock. This agent keeps no state between turns.
-        pass
+        self.my_bid = 1
+        self.partner_id = f"player_{partner_player(observation)}"
+        self.last_chat_status = ""
 
     def act(self, observation: SpadesObservation) -> int:
-        # A hand has two phases, and is_bidding tells you which one this turn
-        # belongs to: first everyone bids, then thirteen tricks are played.
         if is_bidding(observation):
-            # TODO(you): make this estimate depend on the cards in your hand.
-            # Promise to take one trick. A bid of 0 is nil, a risky promise to
-            # take none at all, so 1 is the smallest safe bid a simple agent
-            # can make. bid(n) turns the bid into the integer act returns.
+            self.my_bid = estimate_bid(hand_cards(observation))
+            self.last_chat_status = f"Bid {self.my_bid}"
+            return bid(self.my_bid)
+
+        legal = legal_cards(observation)
+        if not legal:
             return bid(1)
 
-        # legal_cards reads the observation for you: every card object in this
-        # list is a card you hold and may play right now, so the rules (follow
-        # suit, spades not led until broken) are already taken care of.
-        legal = legal_cards(observation)
+        me = my_player(observation)
+        partner = partner_player(observation)
+        team = 0 if me in (0, 2) else 1
+        partner_bids = bids(observation)
+        partner_bid = partner_bids[partner] if partner_bids[partner] >= 0 else 0
+        contract = self.my_bid + partner_bid
 
-        # TODO(you): improve this playing strategy too. Low cards rarely win
-        # tricks, but a team that never wins tricks never makes its contract.
-        # The "Your first improvement" section of environment.md starts with
-        # bidding, then returns to card play. cards.play(card) turns your
-        # chosen card object into the integer act() must return.
-        return play(min(legal, key=rank_of))
+        won = tricks_won(observation)
+        team_tricks = won[0] + won[2] if team == 0 else won[1] + won[3]
+        tricks_needed = max(0, contract - team_tricks)
 
-    # Optional: a reinforcement-learning hook called after every step with that step's
-    # transition. Its time counts against your timing and episode budget.
-    #
-    # def learn(self, observation, action: int, reward: float, terminated: bool) -> None:
-    #     ...
+        winner = trick_winner_so_far(observation)
+        partner_is_winning = winner is not None and winner[0] == partner
 
-    # Optional: messaging. Spades enables it, so you may talk to the table. On your turn, right
-    # after act and before the trick resolves, the runner calls chat with messages sent to you since
-    # your last turn. Return messages with a recipient and text. Use None as the recipient to broadcast
-    # to the whole table, or a player ID such as "player_2" to send directly. You may send one message
-    # per recipient and one broadcast at each acting opportunity. By default, text is limited to 120
-    # characters as counted by the system. cards.partner_player(observation) returns your partner's
-    # number during act; format that number as f"player_{number}" for a direct message. Every message is
-    # recorded and shown in replays, so nothing you send is ever secret. Return nothing to stay silent.
-    #
-    # def chat(self, inbox: list[dict]) -> list[dict] | None:
-    #     ...
+        if led_suit(observation) is None:
+            chosen = self._choose_lead(legal) if tricks_needed > 0 else min(legal, key=card_sort_key)
+        elif partner_is_winning:
+            chosen = min(legal, key=card_sort_key)
+        elif tricks_needed > 0:
+            winning = cards_that_win(observation, legal)
+            chosen = min(winning, key=card_sort_key) if winning else min(legal, key=card_sort_key)
+        else:
+            losing = [card for card in legal if not beats_current_winner(observation, card)]
+            chosen = min(losing or legal, key=card_sort_key)
+
+        self.last_chat_status = (
+            f"Need {tricks_needed} tricks" if tricks_needed > 0 else "Contract met"
+        )
+        return play(chosen)
+
+    def _choose_lead(self, legal: list[dict[str, int]]) -> dict[str, int]:
+        aces = [card for card in legal if rank_of(card) == 14]
+        if aces:
+            return min(aces, key=card_sort_key)
+        kings = [card for card in legal if rank_of(card) == 13]
+        if kings:
+            return min(kings, key=card_sort_key)
+
+        suits = {}
+        for card in legal:
+            suit = suit_of(card)
+            suits[suit] = suits.get(suit, 0) + 1
+        longest = max(suits, key=lambda suit: (suits[suit], -suit))
+        candidates = [card for card in legal if suit_of(card) == longest]
+        return max(candidates, key=card_sort_key)
+
+    def chat(self, inbox: list[dict]) -> list[dict] | None:
+        if not self.last_chat_status:
+            return None
+        return [{"to": self.partner_id, "text": self.last_chat_status}]

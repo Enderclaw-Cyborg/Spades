@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from agent import Agent, estimate_bid
+from sandbox.cards import make_card
 from sandbox.env import META, make_env
 from sandbox.harness.environment import resolve_parameters
 from sandbox.play import load_agent, play_episode
@@ -35,3 +37,56 @@ def test_three_step_headless_episode_runs():
     finally:
         env.close()
     assert isinstance(score, float)
+
+
+def test_bid_estimate_counts_winners_and_spade_length():
+    hand = [
+        make_card(0, 14),
+        make_card(1, 13),
+        make_card(2, 14),
+        make_card(2, 13),
+        make_card(2, 12),
+        make_card(2, 5),
+        make_card(2, 4),
+    ]
+    assert estimate_bid(hand) == 6
+
+    low_hand = [make_card(suit, rank) for suit in range(4) for rank in (2, 3)]
+    assert estimate_bid(low_hand) == 1
+
+    nil_hand = [
+        make_card(suit, rank)
+        for suit, rank in (
+            (0, 2), (0, 4), (0, 7),
+            (1, 3), (1, 6),
+            (2, 5),
+            (3, 2), (3, 5), (3, 8), (3, 10),
+        )
+    ]
+    assert estimate_bid(nil_hand) == 0
+
+
+def test_agent_chat_sends_bid_and_contract_status_to_partner():
+    agent = Agent()
+    observation = {
+        "action_mask": [0] * 52 + [1] * 14,
+        "observation": {
+            "player": 0,
+            "partner_player": 2,
+            "phase": 0,
+            "hand": [make_card(0, 14), make_card(2, 2)],
+            "bids": [14, 14, 14, 14],
+            "team_scores": [0, 0],
+            "current_trick": [],
+            "last_trick": [],
+            "last_trick_winner": 4,
+            "trick_leader": 0,
+            "led_suit": 4,
+            "spades_broken": False,
+            "tricks_won": [0, 0, 0, 0],
+        },
+    }
+
+    agent.reset(0, observation)
+    agent.act(observation)
+    assert agent.chat([]) == [{"to": "player_2", "text": "Bid 1"}]
