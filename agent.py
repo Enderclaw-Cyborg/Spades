@@ -1,8 +1,8 @@
 """Your agent.
 
-The template starts as a working agent: it bids one trick, then always plays its lowest-ranked
-legal card. Run ``python -m sandbox watch`` to watch it and ``python -m sandbox test`` to check it;
-both work before you change anything. Your job starts at the ``TODO(you)`` comment inside ``act``.
+The template ships with a working starting agent. This implementation estimates bids from the
+hand and makes contract-aware play choices. Run ``python -m sandbox watch`` to watch it and
+``python -m sandbox test`` to check it.
 
 Spades in one paragraph: four players in two partnerships, you and the player across from you (player
 ``(you + 2) % 4``) are a team, against the other two. A hand has two phases. First everyone **bids**
@@ -109,8 +109,24 @@ class Agent:
 
         winner = trick_winner_so_far(observation)
         partner_is_winning = winner is not None and winner[0] == partner
+        own_bid = bids(observation)[me]
 
-        if led_suit(observation) is None:
+        if own_bid == 0:
+            if led_suit(observation) is None:
+                non_spades = [card for card in legal if suit_of(card) != SPADES]
+                candidates = non_spades or legal
+                chosen = min(candidates, key=card_sort_key)
+            elif partner_is_winning:
+                chosen = min(legal, key=card_sort_key)
+            else:
+                losing = [
+                    card
+                    for card in legal
+                    if not beats_current_winner(observation, card)
+                ]
+                chosen = min(losing or legal, key=card_sort_key)
+
+        elif led_suit(observation) is None:
             chosen = self._choose_lead(legal) if tricks_needed > 0 else min(legal, key=card_sort_key)
         elif partner_is_winning:
             chosen = min(legal, key=card_sort_key)

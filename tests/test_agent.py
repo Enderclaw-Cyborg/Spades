@@ -90,3 +90,35 @@ def test_agent_chat_sends_bid_and_contract_status_to_partner():
     agent.reset(0, observation)
     agent.act(observation)
     assert agent.chat([]) == [{"to": "player_2", "text": "Bid 1"}]
+
+
+def test_nil_bid_leads_low_non_spade():
+    agent = Agent()
+    clubs_two = make_card(0, 2)
+    hearts_ace = make_card(3, 14)
+    spades_ace = make_card(2, 14)
+    action_mask = [0] * 66
+    action_mask[0] = 1
+    action_mask[50] = 1
+    action_mask[51] = 1
+    observation = {
+        "action_mask": action_mask,
+        "observation": {
+            "player": 0,
+            "partner_player": 2,
+            "phase": 1,
+            "hand": [clubs_two, hearts_ace, spades_ace],
+            "bids": [0, 1, 1, 1],
+            "team_scores": [0, 0],
+            "current_trick": [],
+            "last_trick": [],
+            "last_trick_winner": 4,
+            "trick_leader": 0,
+            "led_suit": 4,
+            "spades_broken": False,
+            "tricks_won": [0, 0, 0, 0],
+        },
+    }
+
+    agent.reset(0, observation)
+    assert agent.act(observation) == 0
