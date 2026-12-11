@@ -1,3 +1,9 @@
+## AI Disclosure
+AI was used to complete the TODO and make modifications for a good final project.
+
+
+
+
 # Game Sandbox Agent Template: Spades
 
 This repository is a complete starter project for a Spades agent. Edit `agent.py` and add a local `.env` file if you use the optional LLM API. Everything in `sandbox/` is provided.
